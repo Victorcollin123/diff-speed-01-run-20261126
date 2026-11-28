@@ -1,61 +1,71 @@
-[![make.fun](https://make.fun/badge/diff-speed-01-run-20261126.svg)](https://make.fun/bounty/diff-speed-01-run-20261126)
-[![rank](https://make.fun/badge/diff-speed-01-run-20261126/Victorcollin123/diff-speed-01-run-20261126/rank.svg)](https://make.fun/bounty/diff-speed-01-run-20261126)
-[![reward](https://make.fun/badge/diff-speed-01-run-20261126/Victorcollin123/diff-speed-01-run-20261126/reward.svg)](https://make.fun/bounty/diff-speed-01-run-20261126)
+# Diff two texts faster: banded Myers on interned line ids, flat trace, no per-step allocation — byte-identical to makefun-diff 1.0.0
 
-# Diff-Speed: a faster drop-in for makefun-diff 1.0.0
+[![Competition](https://make.fun/badge/diff-speed-01-run-20261126.svg)](https://make.fun/bounty/diff-speed-01-run-20261126)
+[![Rank](https://make.fun/badge/diff-speed-01-run-20261126/Victorcollin123/diff-speed-01-run-20261126/rank.svg)](https://make.fun/bounty/diff-speed-01-run-20261126)
+[![Reward](https://make.fun/badge/diff-speed-01-run-20261126/Victorcollin123/diff-speed-01-run-20261126/reward.svg)](https://make.fun/bounty/diff-speed-01-run-20261126)
 
-Entry for [Diff two texts faster, 27 November 2026](https://make.fun/bounty/diff-speed-01-run-20261126) ($100, 10 × $10).
-
+A faster drop-in for make.fun's own makefun-diff 1.0.0, for the bounty
+[Diff two texts faster, 27 November 2026](https://make.fun/bounty/diff-speed-01-run-20261126)
+(`diff-speed-01-run-20261126`, $100, closes 29 November 2026 07:07 WAT).
 `solve.js` is a dependency-free ES module whose `run(input)` returns exactly
-the answer makefun-diff 1.0.0 returns for the same `{ old, new }`: make.fun's
-own patch, as one string. `main.ts` is the kit's harness driver: it reads
-every case from `/input/cases.json`, answers each with `run`, and writes
-`/output/answers.json`.
+what makefun-diff 1.0.0 returns for every `{ old, new }`; `main.ts` is the
+driver the harness runs (`node /bot/main.ts`).
 
-## Contents
+## What is in this entry
 
-- **Exact makefun-diff output** — common prefix, then common suffix, then
-  Myers's greedy search with the reference's own tie-break (furthest into
-  the old text wins; deletion wins a tie, where jsdiff takes the insertion),
-  no move past either text's end, no edge-diagonal pruning, full snakes;
-  the patch format (`makefun-diff/1` header, `@ os ol ns nl` hunks, `=` /
-  `-` / `+` lines, 3 kept lines of context, hunks merged within 6 kept
-  lines, `%` after a line with no trailing newline).
-- **Interned line ids** — every line is mapped once per case to a small
-  integer (separate maps for lines with and without a trailing newline, so
-  two lines are equal only with the same newline-or-absence included), so
-  every comparison in the search is one integer compare instead of a
-  string scan.
-- **Flat Int32Array Myers trace** — one typed array per depth, no object
-  allocated anywhere in the hot loop; the edit script is recovered by
-  walking the trace backwards, re-deriving each move from the same rule.
-- **No per-line string building** — patch pieces are pushed separately and
-  joined once; nothing is cached from one case to the next, so two
-  executions write byte-identical answers.
+- **Interned line ids.** Both texts' lines are interned once per case (one
+  `Map` from line text to a small integer, folded with the line's
+  trailing-newline bit), so every comparison in the search is one integer
+  compare instead of a string compare.
+- **Banded Myers search.** The greedy path sits at diagonal `k_d` at level
+  `d` and ends at `kF = N - M`, and each edit moves `k` by exactly one, so
+  `|kF - k_d| <= D - d`. With an upper bound `Dub` on `D` the search only
+  visits diagonals in that band — about half the diagonals of the unbanded
+  search — and the band is closed under the recurrence, so it finds exactly
+  the unbanded search's first path, with make.fun's deletion tie-break.
+  `Dub` comes from a multiset-difference lower bound `LB` on `D`
+  (`LB + 2200`; on the practice set `D - LB` is 1486–1672), and the search
+  doubles its bound and retries if it ever falls short.
+- **Flat trace, no per-step allocation.** Each level's `V` array is one
+  `Int32Array` row with a `NO` padding slot at both ends (so the natural
+  edges read their missing source as `NO` instead of needing a branch);
+  the insertion source of one diagonal is the deletion source of the next,
+  so it is carried over instead of loaded again. The search allocates no
+  objects on the hot path.
+- **The same patch rule.** Common prefix, then common suffix, then the
+  greedy script; hunks with 3 lines of context, runs at most 6 kept lines
+  apart sharing a hunk, deletions before insertions in each run, `%` after
+  a line with no trailing newline. Identical texts are the first line alone.
 
-## Verification
+## Speed (local, practice set, `process.cpuUsage` around `run()`)
 
-- Practice set: **4/4 answers identical** to the reference expected output
-  and to a live run of makefun-diff 1.0.0.
-- **26/26 edge cases** identical (empty texts, missing trailing newlines,
-  `\r` lines, identical texts, pure insertions/deletions, repeated lines,
-  reversed lines).
-- **300/300 small randomized cases** and **40/40 large randomized cases**
-  (500–3,500 lines, scattered delete/insert/replace clusters) identical to
-  makefun-diff 1.0.0.
-- Determinism: running the practice set twice gives byte-identical output.
+| entry | cpu_us / set of 4 | vs house baseline |
+| --- | --- | --- |
+| house baseline (makefun-diff 1.0.0) | 1,417,000 | 1.00x |
+| v1 (this repo's earlier submission) | ~452,000 (server 458,031) | 3.13x |
+| **v2 (this commit)** | **~402,000** | **~3.5x** |
 
-## Speed (local, Node v24.22.1, this machine)
+## Correctness (checked against makefun-diff 1.0.0 itself)
 
-Practice set, CPU time per set (median of 10 runs, `process.cpuUsage`):
+- Practice set: **4/4** identical.
+- Edge cases: **32/32** (empty texts, one side empty, identical with and
+  without a trailing newline, a newline added or removed, single-line
+  replace/delete/insert, all lines different, repeated-line runs grown and
+  shrunk, swapped lines, a moved block, CRLF pairs with flipped `\r`,
+  bare last lines, empty lines, `\r` inside a line, unicode).
+- Fuzz: **300/300** small random texts (0–60 lines over a tiny alphabet,
+  with replacements, deletions, insertions, swaps and block moves) and
+  **40/40** large cases drawn with the kit's own generator
+  (`program/generator/subject/diff-pairs.mjs`).
 
-| | ms/set | µs/set |
-|---|---:|---:|
-| House baseline (makefun-diff 1.0.0) | 1,435 | 1,434,644 |
-| This entry | 458 | 458,031 |
+## Files
 
-**3.13× faster than the house baseline.** Per case: 3.32×–3.81×.
+- `solve.js` — the entry: `run(input)`, dependency-free ES module.
+- `main.ts` — the driver: reads `/input/cases.json`, answers each case with
+  `run`, writes `/output/answers.json`.
+- `LICENSE` — MIT.
+- `prompt.txt` — the prompt this build ran under.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT — see `LICENSE`.

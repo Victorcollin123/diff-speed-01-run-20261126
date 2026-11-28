@@ -1,1 +1,1 @@
-Yes, retry the diff-speed v1 build
+Yes, continue the diff-speed v2 polish
